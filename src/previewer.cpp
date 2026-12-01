@@ -109,7 +109,8 @@ QString Previewer::archiveNames(const QString &path, int shown, bool *ok,
     environment.insert("LC_ALL", "C.UTF-8");
     bsdtar.setProcessEnvironment(environment);
     // No terminal or input to ask for a passphrase on, and stderr isn't read
-    // (leaving it piped would deadlock if bsdtar writes >64 KB of warnings).
+    // (leaving it piped risks unbounded buffering or pipe backpressure/deadlock
+    // when bsdtar emits large warnings).
     bsdtar.setStandardInputFile(QProcess::nullDevice());
     bsdtar.setStandardErrorFile(QProcess::nullDevice());
     bsdtar.setChildProcessModifier([] { ::setpgid(0, 0); });

@@ -609,7 +609,7 @@ QImage Thumbnails::pdfPage(const QString &path, int pixels, int patience, const 
         return {};
     QProcess process;
     // pdftoppm writes its image to a file; discard stdio so verbose Poppler
-    // warnings (>64 KB on stderr) never fill the unread pipe and deadlock.
+    // warnings never cause unbounded buffering or pipe backpressure/deadlock.
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());

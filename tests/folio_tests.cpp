@@ -8697,9 +8697,16 @@ private slots:
 
         const QString binDir = dir.filePath("bin");
         QDir().mkpath(binDir);
+        const QString fdsFile = dir.filePath("pdftoppm_fds.txt");
         const QString fakePdftoppm = binDir + "/pdftoppm";
+        // Verify stdin/stdout/stderr are redirected to /dev/null (avoiding
+        // unbounded buffering or pipe deadlock) and large writes succeed.
         write(fakePdftoppm,
               "#!/bin/sh\n"
+              "fd0=$(readlink /proc/$$/fd/0)\n"
+              "fd1=$(readlink /proc/$$/fd/1)\n"
+              "fd2=$(readlink /proc/$$/fd/2)\n"
+              "printf '%s\\n%s\\n%s\\n' \"$fd0\" \"$fd1\" \"$fd2\" > \"" + fdsFile.toUtf8() + "\"\n"
               "head -c 131072 /dev/zero | tr '\\0' 'e' >&2\n"
               "head -c 131072 /dev/zero | tr '\\0' 'o'\n"
               "for out; do :; done\n"
@@ -8717,6 +8724,8 @@ private slots:
         QVERIFY2(timer.elapsed() < 1500, qPrintable(QString("pdftoppm stalled for %1 ms").arg(timer.elapsed())));
         QCOMPARE(page.size(), QSize(48, 64));
         QCOMPARE(page.pixelColor(4, 4), QColor(Qt::darkGreen));
+        const QStringList fds = QString::fromUtf8(contents(fdsFile)).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(fds, QStringList({"/dev/null", "/dev/null", "/dev/null"}));
     }
 
     void thumbnailsFollowWhatAFileHoldsWhenItsNameSaysNothing()
@@ -10316,14 +10325,19 @@ private slots:
         QCOMPARE(Previewer::archiveNames(tar, 500, &ok, [] { return true; }), QString());
         QVERIFY(!ok);
 
-        // A bsdtar writing >64 KB to stderr before stdout must not deadlock,
-        // and must receive --passphrase so encrypted archives never prompt on /dev/tty.
+        // Verify stdin/stderr are redirected to /dev/null (avoiding unbounded
+        // buffering or pipe deadlock), large stderr writes succeed, and
+        // --passphrase is passed so encrypted archives never prompt on /dev/tty.
         const QString noisyBin = dir.filePath("noisy_bin");
         QDir().mkpath(noisyBin);
         const QString argsFile = dir.filePath("bsdtar_args.txt");
+        const QString fdsFile = dir.filePath("bsdtar_fds.txt");
         const QString noisyTar = noisyBin + "/bsdtar";
         write(noisyTar,
               "#!/bin/sh\n"
+              "fd0=$(readlink /proc/$$/fd/0)\n"
+              "fd2=$(readlink /proc/$$/fd/2)\n"
+              "printf '%s\\n%s\\n' \"$fd0\" \"$fd2\" > \"" + fdsFile.toUtf8() + "\"\n"
               "printf '%s\\n' \"$@\" > \"" + argsFile.toUtf8() + "\"\n"
               "head -c 131072 /dev/zero | tr '\\0' 'w' >&2\n"
               "printf 'alpha.txt\\nbeta.txt\\n'\n");
@@ -10339,6 +10353,8 @@ private slots:
             QCOMPARE(listed, QString("alpha.txt\nbeta.txt"));
             const QStringList args = QString::fromUtf8(contents(argsFile)).split('\n', Qt::SkipEmptyParts);
             QVERIFY2(args.contains("--passphrase"), qPrintable(args.join(' ')));
+            const QStringList fds = QString::fromUtf8(contents(fdsFile)).split('\n', Qt::SkipEmptyParts);
+            QCOMPARE(fds, QStringList({"/dev/null", "/dev/null"}));
         }
 
         // Mid-flight cancellation kills the running bsdtar process promptly.
@@ -10360,6 +10376,11 @@ private slots:
             QElapsedTimer stopTimer;
             std::thread worker([&] {
                 cancelResult = Previewer::archiveNames(tar, 500, &cancelOk, [&] { return cancel.load(); });
+            });
+            const auto joinWorker = qScopeGuard([&] {
+                cancel.store(true);
+                if (worker.joinable())
+                    worker.join();
             });
             QTRY_VERIFY(QFile::exists(pidFile) && !contents(pidFile).trimmed().isEmpty());
             const int childPid = QString::fromLatin1(contents(pidFile)).trimmed().toInt();
